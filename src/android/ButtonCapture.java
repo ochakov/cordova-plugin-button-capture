@@ -102,45 +102,60 @@ public class ButtonCapture extends CordovaPlugin {
             if (isAccessibilityServiceEnabled(context)) {
                 // service can be activated
                 callbackContext.success();
-                return true;
             } else {
                 // service can NOT be activated
                 callbackContext.error("");
-                return false;
             }
+            return true;
         }
         if (action.equals("enableService")) {
 			isServiceEnabled = true;
 			intentName = args.getString(0);
             saveSettings(context);
+            callbackContext.success();
+            return true;
 		}
         if (action.equals("disableService")) {
 			isServiceEnabled = false;
             saveSettings(context);
+            callbackContext.success();
+            return true;
 		}
         if (action.equals("openAccessibilitySettings")) {
             Intent intent = new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS);
             this.cordova.getActivity().startActivity(intent);
+            callbackContext.success();
+            return true;
         }
         if (action.equals("setHoldTime")) {
             holdTime = args.getInt(0);
             saveSettings(context);
+            callbackContext.success();
+            return true;
         }
         if (action.equals("setButtonSwitchTime")) {
             switchTime = args.getInt(0);
             saveSettings(context);
+            callbackContext.success();
+            return true;
         }
         if (action.equals("setVibrateTime")) {
             vibrateTime = args.getInt(0);
             saveSettings(context);
+            callbackContext.success();
+            return true;
         }
         if (action.equals("setScreenOffVibrateTime")) {
             screenOffVibrateTime = args.getInt(0);
             saveSettings(context);
+            callbackContext.success();
+            return true;
         }
         if (action.equals("setSkipFirstPressTime")) {
             skipFirstPressTime = args.getInt(0);
             saveSettings(context);
+            callbackContext.success();
+            return true;
         }
         return false;
     }
