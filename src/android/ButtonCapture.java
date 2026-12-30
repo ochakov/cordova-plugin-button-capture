@@ -2,9 +2,9 @@ package com.ochakov.plugins;
 
 import static android.content.Context.DISPLAY_SERVICE;
 import static android.content.Context.MODE_PRIVATE;
+import static android.content.Intent.FLAG_ACTIVITY_NEW_TASK;
 import static android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP;
 import static android.content.Intent.FLAG_FROM_BACKGROUND;
-import static android.content.Intent.FLAG_RECEIVER_FOREGROUND;
 
 import android.accessibilityservice.AccessibilityServiceInfo;
 import android.content.Context;
@@ -17,6 +17,7 @@ import android.os.PowerManager;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
 import android.provider.Settings;
+import android.util.Log;
 import android.view.Display;
 import android.view.accessibility.AccessibilityManager;
 
@@ -29,13 +30,16 @@ import java.util.List;
 
 public class ButtonCapture extends CordovaPlugin {
 
-    protected static int holdTime = 0;
-    protected static int switchTime = 300;
-    protected static int vibrateTime = 100;
-    protected static int screenOffVibrateTime = 1000;
-    protected static int skipFirstPressTime = 5000;
-    protected static boolean isServiceEnabled = false;
-	private static String intentName = null;
+    private static final String TAG = "ButtonCapture";
+
+    // The settings are written on the thread of the plugin and read by the service on the main thread
+    protected static volatile int holdTime = 0;
+    protected static volatile int switchTime = 300;
+    protected static volatile int vibrateTime = 100;
+    protected static volatile int screenOffVibrateTime = 1000;
+    protected static volatile int skipFirstPressTime = 5000;
+    protected static volatile boolean isServiceEnabled = false;
+	private static volatile String intentName = null;
 
     @Override
     protected void pluginInitialize() {
@@ -60,37 +64,50 @@ public class ButtonCapture extends CordovaPlugin {
     }
 
     public static void twoButtonsPressed(Context context) {
-        if (isServiceEnabled && intentName != null) {
+        String name = intentName;
+        if (isServiceEnabled && name != null) {
             vibrate(context);
-            Uri uri = Uri.parse(intentName);
-            Intent intent = new Intent(Intent.ACTION_VIEW, uri);
-            intent.setFlags(FLAG_ACTIVITY_SINGLE_TOP | FLAG_FROM_BACKGROUND | FLAG_RECEIVER_FOREGROUND);
-            try {
-                context.startActivity(intent);
-            } catch (Exception e) {
-            }
+            startIntent(context, name);
+        }
+    }
+
+    private static void startIntent(Context context, String name) {
+        Uri uri = Uri.parse(name);
+        Intent intent = new Intent(Intent.ACTION_VIEW, uri);
+        // The context is not an activity, so the start needs FLAG_ACTIVITY_NEW_TASK. It used to get it under
+        // the name of FLAG_RECEIVER_FOREGROUND, a flag for broadcasts that happens to have the same value.
+        intent.setFlags(FLAG_ACTIVITY_SINGLE_TOP | FLAG_FROM_BACKGROUND | FLAG_ACTIVITY_NEW_TASK);
+        try {
+            context.startActivity(intent);
+        } catch (Exception e) {
+            Log.e(TAG, "The intent did not start: " + name, e);
         }
     }
 
     private static void vibrate(Context context) {
-        if (vibrateTime > 0) {
-            Vibrator v = (Vibrator) context.getSystemService(context.VIBRATOR_SERVICE);
+        // The vibration only confirms the press, so it must never keep the intent from starting
+        try {
+            if (vibrateTime > 0) {
+                Vibrator v = (Vibrator) context.getSystemService(context.VIBRATOR_SERVICE);
 
-            int time = vibrateTime;
-            try {
-                PowerManager pm = (PowerManager) context.getSystemService(context.POWER_SERVICE);
-                if (!pm.isInteractive()) {
-                    time = screenOffVibrateTime;
+                int time = vibrateTime;
+                try {
+                    PowerManager pm = (PowerManager) context.getSystemService(context.POWER_SERVICE);
+                    if (!pm.isInteractive()) {
+                        time = screenOffVibrateTime;
+                    }
+                } catch (Exception e) {
+                    // Ignore
                 }
-            } catch (Exception e) {
-                // Ignore
-            }
 
-            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
-                v.vibrate(time);
-            } else {
-                v.vibrate(VibrationEffect.createOneShot(time, VibrationEffect.DEFAULT_AMPLITUDE));
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+                    v.vibrate(time);
+                } else {
+                    v.vibrate(VibrationEffect.createOneShot(time, VibrationEffect.DEFAULT_AMPLITUDE));
+                }
             }
+        } catch (Exception e) {
+            Log.w(TAG, "No vibration: " + e);
         }
     }
 

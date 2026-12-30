@@ -76,7 +76,6 @@ public class ButtonCaptureService extends AccessibilityService {
 
     @Override
     public boolean onKeyEvent(KeyEvent event) {
-        Log.d(TAG, "onKeyEvent" + event.getKeyCode());
         switch (event.getKeyCode()) {
             case KeyEvent.KEYCODE_VOLUME_UP: {
                 switch (event.getAction()) {
