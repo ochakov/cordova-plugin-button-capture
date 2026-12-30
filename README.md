@@ -21,45 +21,47 @@ In your config.xml add
 
 <b>USAGE</b>
 
+Every function takes a success and an error callback as its last two arguments. Both are optional.
+
 ```javascript
-cordova.plugin.isServiceEnabled(function(success) {
+cordova.plugins.ButtonCapture.isServiceEnabled(function(success) {
    console.log("Service enabled")
 }, function(error) {
    console.log("Open accessibility settings to enable the service")
 });
 
-// Start listening for both volume buttons and triggen a custom url intent when pressed
-cordova.plugin.enableService("mycustomurl://detected");
+// Start listening for both volume buttons and trigger a custom url intent when pressed
+cordova.plugins.ButtonCapture.enableService("mycustomurl://detected");
 
 // Stop listening for buttons
-cordova.plugin.disableService();
+cordova.plugins.ButtonCapture.disableService();
 
 // Open accessibility settings page to enable the service
-cordova.plugin.openAccessibilitySettings();
+cordova.plugins.ButtonCapture.openAccessibilitySettings();
 
-// Set the requried time in msec to hold volume buttons before triggering the intent
+// Set the required time in msec to hold volume buttons before triggering the intent
 // For devices where both buttons cannot be pressed simultaneously, the last button must be held instead.
 // Default 0 msec (instantly, no hold needed)
-cordova.plugin.setHoldTime(holdTime);
+cordova.plugins.ButtonCapture.setHoldTime(holdTime);
 
-// Set the requried time in msec between pressing volume up and down buttons separately.
+// Set the required time in msec between pressing volume up and down buttons separately.
 // Useful for devices where both buttons cannot be pressed simultaneously.
 // In this case, it is possible to press one button and then the other, within buttonSwitchTime.
 // Default 300 msec
-cordova.plugin.setButtonSwitchTime(buttonSwitchTime);
+cordova.plugins.ButtonCapture.setButtonSwitchTime(buttonSwitchTime);
 
 // Set the time in msec the device will vibrate when triggering the intent
 // Default 100 msec
-cordova.plugin.setVibrateTime(vibrateTime);
+cordova.plugins.ButtonCapture.setVibrateTime(vibrateTime);
 
 // Set the time in msec the device will vibrate when triggering the intent and the screen is off
 // Some devices support capturing buttons when the screen is off and the device is locked
 // Default 1000 msec
-cordova.plugin.setScreenOffVibrateTime(vibrateTime);
+cordova.plugins.ButtonCapture.setScreenOffVibrateTime(vibrateTime);
 
 // Set the time in msec to skip the first volume button press
 // Used to prevent volume changing when trying to press both buttons
 // The first button press will be skipped and further presses within this time will be accepted
 // Default 5000 msec
-cordova.plugin.setSkipFirstPressTime(skipFirstPressTime);
+cordova.plugins.ButtonCapture.setSkipFirstPressTime(skipFirstPressTime);
 ```
