@@ -5,6 +5,7 @@ import android.content.Context;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.PowerManager;
+import android.os.SystemClock;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
 import android.util.Log;
@@ -56,6 +57,13 @@ public class ButtonCaptureService extends AccessibilityService {
     private final Handler screenWatchHandler = new Handler(Looper.getMainLooper());
     private boolean screenWatchRunning = false;
     private boolean screenWasOn = false;
+    // The system does not report the release of a button either when the power button, or another key
+    // that it keeps for itself, is pressed while the button is down, and on older Android versions (seen
+    // on Android 9) the screen stays on then. So the watch also forgets a button that has had no DOWN for
+    // STALE_PRESS_TIME msec longer than the hold times: by then its press has nothing left to start. (A
+    // held button whose repeats reach the service, as they do on Android 13 and 14, keeps getting DOWNs.)
+    private static final long STALE_PRESS_TIME = 10000;
+    private long volumeDownLastDownEventTime = 0;
     private final Runnable screenWatchRunnable = new Runnable() {
         @Override
         public void run() {
@@ -63,6 +71,10 @@ public class ButtonCaptureService extends AccessibilityService {
                 screenWatchRunning = false;
             } else if (screenWentOff()) {
                 Log.i(TAG, "The screen went off while a volume button was down, the press is dropped");
+                screenWatchRunning = false;
+                forgetButtons();
+            } else if (stalePress()) {
+                Log.i(TAG, "A volume button has been down for too long, its release was missed: the press is dropped");
                 screenWatchRunning = false;
                 forgetButtons();
             } else {
@@ -147,6 +159,7 @@ public class ButtonCaptureService extends AccessibilityService {
             case KeyEvent.KEYCODE_VOLUME_DOWN: {
                 switch (event.getAction()) {
                     case KeyEvent.ACTION_DOWN: {
+                        volumeDownLastDownEventTime = event.getEventTime();
                         synchronized (ButtonCaptureService.this) {
                             if (!volumeDownButtonPressed) {
                                 volumeDownButtonPressed = true;
@@ -344,6 +357,17 @@ public class ButtonCaptureService extends AccessibilityService {
             return false;
         }
         return screenWasOn;
+    }
+
+    /**
+     * True when a button counts as pressed although its last DOWN is so long ago that its release must
+     * have been missed.
+     */
+    private boolean stalePress() {
+        long limit = STALE_PRESS_TIME + ButtonCapture.holdTime + ButtonCapture.volumeUpHoldTime;
+        long now = SystemClock.uptimeMillis();
+        return ((volumeUpButtonPressed || volumeUpDown) && now - volumeUpLastDownEventTime > limit)
+                || (volumeDownButtonPressed && now - volumeDownLastDownEventTime > limit);
     }
 
     private void forgetButtons() {
