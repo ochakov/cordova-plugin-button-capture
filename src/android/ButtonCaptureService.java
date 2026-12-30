@@ -16,6 +16,8 @@ public class ButtonCaptureService extends AccessibilityService {
     private long volumeUpButtonPendingId = 1;
     private long volumeDownButtonPendingId = 1;
     private boolean bothActivated = false;
+    // Counts the times the two buttons came together, so that a hold timer knows its own press
+    private long bothActivatedId = 0;
     private long lastPressTime = 0;
     private static final String TAG = "ButtonCaptureService";
 
@@ -128,11 +130,14 @@ public class ButtonCaptureService extends AccessibilityService {
 
         if (volumeUpButtonPressed && volumeDownButtonPressed && !bothActivated) {
             bothActivated = true;
+            final long id = ++bothActivatedId;
             final Handler handler = new Handler(Looper.getMainLooper());
             handler.postDelayed(new Runnable() {
                 @Override
                 public void run() {
-                    if (bothActivated) {
+                    // Not for a press that was let go in the meantime, even if the buttons are down again
+                    // by now: that press has a timer of its own
+                    if (bothActivated && id == bothActivatedId) {
                         onBothVolumeKeysPressed();
                     }
                 }
