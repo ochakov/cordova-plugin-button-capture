@@ -1,8 +1,10 @@
 package com.ochakov.plugins;
 
 import android.accessibilityservice.AccessibilityService;
+import android.content.Context;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.PowerManager;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
 import android.util.Log;
@@ -21,6 +23,32 @@ public class ButtonCaptureService extends AccessibilityService {
     private long lastPressTime = 0;
     private static final String TAG = "ButtonCaptureService";
 
+    // Once the screen is off the system no longer passes key events to the service, so a button that is
+    // down at that moment never reports its release. It would stay pressed for ever: the next press of the
+    // other button alone would count as both buttons. So while a volume button is down the service looks
+    // at the screen every SCREEN_WATCH_INTERVAL msec and forgets the buttons once it has gone off.
+    // (ACTION_SCREEN_OFF comes up to a second late, when the screen can be on again and a new press under
+    // way.) A press that begins while the screen is off, on a device that passes the keys then, is left
+    // alone.
+    private static final long SCREEN_WATCH_INTERVAL = 100;
+    private final Handler screenWatchHandler = new Handler(Looper.getMainLooper());
+    private boolean screenWatchRunning = false;
+    private boolean screenWasOn = false;
+    private final Runnable screenWatchRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (!volumeUpButtonPressed && !volumeDownButtonPressed) {
+                screenWatchRunning = false;
+            } else if (screenWentOff()) {
+                Log.i(TAG, "The screen went off while a volume button was down, the press is dropped");
+                screenWatchRunning = false;
+                forgetButtons();
+            } else {
+                screenWatchHandler.postDelayed(this, SCREEN_WATCH_INTERVAL);
+            }
+        }
+    };
+
     @Override
     public void onAccessibilityEvent(AccessibilityEvent accessibilityEvent) {
         // Log.i(TAG, "onAccessibilityEvent");
@@ -37,6 +65,13 @@ public class ButtonCaptureService extends AccessibilityService {
         super.onServiceConnected();
 
         ButtonCapture.loadSettings(this.getApplicationContext());
+    }
+
+    @Override
+    public void onDestroy() {
+        screenWatchHandler.removeCallbacks(screenWatchRunnable);
+        screenWatchRunning = false;
+        super.onDestroy();
     }
 
     @Override
@@ -128,6 +163,10 @@ public class ButtonCaptureService extends AccessibilityService {
             }
         }
 
+        if (event.getAction() == KeyEvent.ACTION_DOWN && (volumeUpButtonPressed || volumeDownButtonPressed)) {
+            startScreenWatch();
+        }
+
         if (volumeUpButtonPressed && volumeDownButtonPressed && !bothActivated) {
             bothActivated = true;
             final long id = ++bothActivatedId;
@@ -137,7 +176,7 @@ public class ButtonCaptureService extends AccessibilityService {
                 public void run() {
                     // Not for a press that was let go in the meantime, even if the buttons are down again
                     // by now: that press has a timer of its own
-                    if (bothActivated && id == bothActivatedId) {
+                    if (bothActivated && id == bothActivatedId && !screenWentOff()) {
                         onBothVolumeKeysPressed();
                     }
                 }
@@ -155,6 +194,41 @@ public class ButtonCaptureService extends AccessibilityService {
         }
         lastPressTime = event.getEventTime();
         return super.onKeyEvent(event);
+    }
+
+    private boolean isInteractive() {
+        try {
+            PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+            return pm.isInteractive();
+        } catch (Exception e) {
+            return true;
+        }
+    }
+
+    private void startScreenWatch() {
+        if (!screenWatchRunning) {
+            screenWatchRunning = true;
+            screenWasOn = isInteractive();
+            screenWatchHandler.postDelayed(screenWatchRunnable, SCREEN_WATCH_INTERVAL);
+        }
+    }
+
+    /**
+     * True when the screen was on while a volume button was down and is off now. The release of the
+     * button may have been missed then, so the press cannot be trusted to be still going on.
+     */
+    private boolean screenWentOff() {
+        if (isInteractive()) {
+            screenWasOn = true;
+            return false;
+        }
+        return screenWasOn;
+    }
+
+    private void forgetButtons() {
+        volumeUpButtonPressed = false;
+        volumeDownButtonPressed = false;
+        bothActivated = false;
     }
 
     private void onBothVolumeKeysPressed() {
