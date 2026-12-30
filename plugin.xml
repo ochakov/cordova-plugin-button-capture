@@ -1,7 +1,7 @@
 <?xml version='1.0' encoding='utf-8'?>
 <plugin xmlns:android="http://schemas.android.com/apk/res/android"
     id="cordova-plugin-button-capture"
-    version="1.0.8"
+    version="1.1.0"
     xmlns="http://apache.org/cordova/ns/plugins/1.0">
     <name>ButtonCapture</name>
 
@@ -11,7 +11,7 @@
 	</engines>
 
 	<preference name="SERVICE_NAME" default="Capture Volume Buttons" />
-	<preference name="SERVICE_DESC" default="Capture both volume buttons" />
+	<preference name="SERVICE_DESC" default="Capture the volume buttons" />
 
     <js-module
         name="ButtonCapture"
@@ -41,6 +41,7 @@
         </config-file>
         <config-file target="AndroidManifest.xml" parent="/manifest">
             <uses-permission android:name="android.permission.VIBRATE" />
+            <uses-permission android:name="android.permission.WAKE_LOCK" />
         </config-file>
 		
         <!-- cordova-android >= 12 generates res/values/cdv_strings.xml instead of strings.xml, and

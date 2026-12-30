@@ -41,6 +41,12 @@ public class ButtonCapture extends CordovaPlugin {
     protected static volatile boolean isServiceEnabled = false;
 	private static volatile String intentName = null;
 
+    // Volume Up alone, held for volumeUpHoldTime: a second trigger, with an intent of its own
+    protected static final int DEFAULT_VOLUME_UP_HOLD_TIME = 2000;
+    protected static volatile boolean volumeUpEnabled = false;
+    protected static volatile int volumeUpHoldTime = DEFAULT_VOLUME_UP_HOLD_TIME;
+    private static volatile String volumeUpIntentName = null;
+
     @Override
     protected void pluginInitialize() {
         loadSettings(this.cordova.getContext());
@@ -55,6 +61,9 @@ public class ButtonCapture extends CordovaPlugin {
         vibrateTime = sharedPreferences.getInt("vibrateTime", vibrateTime);
         screenOffVibrateTime = sharedPreferences.getInt("screenOffVibrateTime", screenOffVibrateTime);
         skipFirstPressTime = sharedPreferences.getInt("skipFirstPressTime", skipFirstPressTime);
+        volumeUpIntentName = sharedPreferences.getString("volumeUpIntentName", volumeUpIntentName);
+        volumeUpEnabled = sharedPreferences.getBoolean("volumeUpEnabled", volumeUpEnabled);
+        volumeUpHoldTime = sharedPreferences.getInt("volumeUpHoldTime", volumeUpHoldTime);
     }
 
     public static void volumeDownButtonPressed(Context context) {
@@ -66,6 +75,14 @@ public class ButtonCapture extends CordovaPlugin {
     public static void twoButtonsPressed(Context context) {
         String name = intentName;
         if (isServiceEnabled && name != null) {
+            vibrate(context);
+            startIntent(context, name);
+        }
+    }
+
+    public static void volumeUpHeld(Context context) {
+        String name = volumeUpIntentName;
+        if (volumeUpEnabled && name != null) {
             vibrate(context);
             startIntent(context, name);
         }
@@ -174,6 +191,28 @@ public class ButtonCapture extends CordovaPlugin {
             callbackContext.success();
             return true;
         }
+        if (action.equals("enableVolumeUp")) {
+            String name = args.isNull(0) ? "" : args.getString(0).trim();
+            if (name.length() == 0) {
+                callbackContext.error("The intent is missing");
+                return true;
+            }
+            // No hold time, or one that is not a positive number, means the default: a hold time of 0 would
+            // start the intent on every press of the button
+            int time = args.optInt(1, 0);
+            volumeUpIntentName = name;
+            volumeUpHoldTime = time > 0 ? time : DEFAULT_VOLUME_UP_HOLD_TIME;
+            volumeUpEnabled = true;
+            saveSettings(context);
+            callbackContext.success();
+            return true;
+        }
+        if (action.equals("disableVolumeUp")) {
+            volumeUpEnabled = false;
+            saveSettings(context);
+            callbackContext.success();
+            return true;
+        }
         return false;
     }
 
@@ -189,6 +228,9 @@ public class ButtonCapture extends CordovaPlugin {
         editor.putInt("vibrateTime", vibrateTime);
         editor.putInt("screenOffVibrateTime", screenOffVibrateTime);
         editor.putInt("skipFirstPressTime", skipFirstPressTime);
+        editor.putString("volumeUpIntentName", volumeUpIntentName);
+        editor.putBoolean("volumeUpEnabled", volumeUpEnabled);
+        editor.putInt("volumeUpHoldTime", volumeUpHoldTime);
         editor.apply();
     }
 

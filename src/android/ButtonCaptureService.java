@@ -23,13 +23,35 @@ public class ButtonCaptureService extends AccessibilityService {
     private long lastPressTime = 0;
     private static final String TAG = "ButtonCaptureService";
 
+    // Volume Up alone, held (ButtonCapture.enableVolumeUp). volumeUpDown is the key as it is right now:
+    // volumeUpButtonPressed above stays set for switchTime after a release, so that the two buttons can be
+    // pressed one after the other, and so it cannot tell one long press from two short ones.
+    private boolean volumeUpDown = false;
+    private long volumeUpDownTime = 0;
+    // The last DOWN of Volume Up, repeats included. A device that reports a held key again and again does
+    // so several times a second, so a DOWN that comes later than VOLUME_UP_REPEAT_GAP msec after the one
+    // before it, with no UP between them, is a new press.
+    private long volumeUpLastDownEventTime = 0;
+    private static final long VOLUME_UP_REPEAT_GAP = 1000;
+    // The DOWN of the current Volume Up press was kept from the system, so its UP is kept from it too
+    private boolean volumeUpSkipped = false;
+    private boolean volumeUpHoldPending = false;
+    private final Handler volumeUpHoldHandler = new Handler(Looper.getMainLooper());
+    private final Runnable volumeUpHoldRunnable = new Runnable() {
+        @Override
+        public void run() {
+            onVolumeUpHeld();
+        }
+    };
+    private PowerManager.WakeLock volumeUpHoldWakeLock = null;
+
     // Once the screen is off the system no longer passes key events to the service, so a button that is
     // down at that moment never reports its release. It would stay pressed for ever: the next press of the
-    // other button alone would count as both buttons. So while a volume button is down the service looks
-    // at the screen every SCREEN_WATCH_INTERVAL msec and forgets the buttons once it has gone off.
-    // (ACTION_SCREEN_OFF comes up to a second late, when the screen can be on again and a new press under
-    // way.) A press that begins while the screen is off, on a device that passes the keys then, is left
-    // alone.
+    // other button alone would count as both buttons, and a short Volume Up press as a held one. So while
+    // a volume button is down the service looks at the screen every SCREEN_WATCH_INTERVAL msec and forgets
+    // the buttons once it has gone off. (ACTION_SCREEN_OFF comes up to a second late, when the screen can
+    // be on again and a new press under way.) A press that begins while the screen is off, on a device
+    // that passes the keys then, is left alone.
     private static final long SCREEN_WATCH_INTERVAL = 100;
     private final Handler screenWatchHandler = new Handler(Looper.getMainLooper());
     private boolean screenWatchRunning = false;
@@ -37,7 +59,7 @@ public class ButtonCaptureService extends AccessibilityService {
     private final Runnable screenWatchRunnable = new Runnable() {
         @Override
         public void run() {
-            if (!volumeUpButtonPressed && !volumeDownButtonPressed) {
+            if (!volumeUpButtonPressed && !volumeDownButtonPressed && !volumeUpDown) {
                 screenWatchRunning = false;
             } else if (screenWentOff()) {
                 Log.i(TAG, "The screen went off while a volume button was down, the press is dropped");
@@ -71,6 +93,7 @@ public class ButtonCaptureService extends AccessibilityService {
     public void onDestroy() {
         screenWatchHandler.removeCallbacks(screenWatchRunnable);
         screenWatchRunning = false;
+        stopVolumeUpHold();
         super.onDestroy();
     }
 
@@ -185,14 +208,113 @@ public class ButtonCaptureService extends AccessibilityService {
             bothActivated = false;
         }
 
+        boolean skip = false;
         if (ButtonCapture.skipFirstPressTime > 0 && ButtonCapture.isServiceEnabled && event.getAction() == KeyEvent.ACTION_DOWN && (volumeUpButtonPressed || volumeDownButtonPressed)) {
             if (event.getDownTime() - lastPressTime > ButtonCapture.skipFirstPressTime || bothActivated) {
-                lastPressTime = event.getEventTime();
+                skip = true;
+            }
+        }
+        if (event.getKeyCode() == KeyEvent.KEYCODE_VOLUME_UP) {
+            skip = onVolumeUpKey(event, skip);
+        } else if (event.getKeyCode() == KeyEvent.KEYCODE_VOLUME_DOWN && event.getAction() == KeyEvent.ACTION_DOWN && ButtonCapture.isServiceEnabled) {
+            // The press belongs to the two-button trigger now
+            stopVolumeUpHold();
+        }
+        lastPressTime = event.getEventTime();
+        if (skip) {
+            return true;
+        }
+        return super.onKeyEvent(event);
+    }
+
+    /**
+     * Volume Up alone: starts the hold timer when the key goes down and stops it when the key goes up.
+     *
+     * @param skip what the first-press rule of the two-button trigger says about this event
+     * @return true to keep the event from the system
+     */
+    private boolean onVolumeUpKey(KeyEvent event, boolean skip) {
+        if (event.getAction() == KeyEvent.ACTION_DOWN) {
+            // A device whose driver repeats a held key sends more DOWNs with no UP between them. They
+            // belong to the press that is going on and must not start its timer again: it would never run
+            // out. Android 14 gives such repeats the down time of the first DOWN, Android 13 gives each a
+            // down time of its own, so those are told by their pace. A DOWN that is neither is a new
+            // press, whose predecessor never reported its release.
+            boolean repeat = volumeUpDown && (event.getDownTime() == volumeUpDownTime
+                    || event.getEventTime() - volumeUpLastDownEventTime <= VOLUME_UP_REPEAT_GAP);
+            volumeUpDown = true;
+            volumeUpDownTime = event.getDownTime();
+            volumeUpLastDownEventTime = event.getEventTime();
+            if (!ButtonCapture.volumeUpEnabled) {
+                volumeUpSkipped = false;
+                return skip;
+            }
+            if (repeat) {
+                // The repeats go the way of the first DOWN
+                return skip || volumeUpSkipped;
+            }
+            // As with the two buttons, the first press after a pause changes no volume, so a hold starts
+            // the intent without turning the volume up on the way
+            if (ButtonCapture.skipFirstPressTime > 0 && event.getDownTime() - lastPressTime > ButtonCapture.skipFirstPressTime) {
+                skip = true;
+            }
+            volumeUpSkipped = skip;
+            if (!(ButtonCapture.isServiceEnabled && volumeDownButtonPressed)) {
+                startVolumeUpHold();
+            }
+            return skip;
+        }
+        if (event.getAction() == KeyEvent.ACTION_UP) {
+            volumeUpDown = false;
+            stopVolumeUpHold();
+            if (volumeUpSkipped) {
+                volumeUpSkipped = false;
                 return true;
             }
         }
-        lastPressTime = event.getEventTime();
-        return super.onKeyEvent(event);
+        return skip;
+    }
+
+    private void startVolumeUpHold() {
+        volumeUpHoldHandler.removeCallbacks(volumeUpHoldRunnable);
+        volumeUpHoldHandler.postDelayed(volumeUpHoldRunnable, ButtonCapture.volumeUpHoldTime);
+        volumeUpHoldPending = true;
+        // The timer counts uptime, which stands still while the device sleeps, and a device that is dozing
+        // (a lock screen on an always-on display) can go back to sleep between the DOWN and the UP of a key
+        try {
+            if (volumeUpHoldWakeLock == null) {
+                PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+                volumeUpHoldWakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ButtonCapture:volumeUpHold");
+                volumeUpHoldWakeLock.setReferenceCounted(false);
+            }
+            volumeUpHoldWakeLock.acquire(ButtonCapture.volumeUpHoldTime + 3000L);
+        } catch (Exception e) {
+            // No WAKE_LOCK permission: the timer still runs while the device is awake
+            Log.w(TAG, "No wake lock for the Volume Up hold: " + e);
+        }
+    }
+
+    private void stopVolumeUpHold() {
+        if (volumeUpHoldPending) {
+            volumeUpHoldPending = false;
+            volumeUpHoldHandler.removeCallbacks(volumeUpHoldRunnable);
+            try {
+                if (volumeUpHoldWakeLock != null && volumeUpHoldWakeLock.isHeld()) {
+                    volumeUpHoldWakeLock.release();
+                }
+            } catch (Exception e) {
+                // Ignore
+            }
+        }
+    }
+
+    private void onVolumeUpHeld() {
+        // The wake lock is left to time out, some seconds after the intent has started
+        volumeUpHoldPending = false;
+        if (volumeUpDown && !screenWentOff()) {
+            Log.i(TAG, "onVolumeUpHeld: VOLUME UP HELD");
+            ButtonCapture.volumeUpHeld(getApplicationContext());
+        }
     }
 
     private boolean isInteractive() {
@@ -228,6 +350,9 @@ public class ButtonCaptureService extends AccessibilityService {
         volumeUpButtonPressed = false;
         volumeDownButtonPressed = false;
         bothActivated = false;
+        stopVolumeUpHold();
+        volumeUpDown = false;
+        volumeUpSkipped = false;
     }
 
     private void onBothVolumeKeysPressed() {
